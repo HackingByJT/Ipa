@@ -1,0 +1,81 @@
+# AuraHUD
+
+A modern, animated **network-speed HUD** for the top of the screen — a jinsb
+script tweak. It replaces the plain `↑ x KB/s ↓ y KB/s` line with a translucent
+pill that moves:
+
+- blurred glass pill with a hairline border,
+- up/down arrows that gently bob (out of phase),
+- a thin accent bar underneath that **shimmers faster as traffic rises**,
+- **live sparkline** of recent throughput behind the text (decaying peak),
+- colour + glow that **heat up** toward white as throughput climbs,
+- an optional soft fade when the network is idle.
+
+It reads real byte counters (`traffic()`), so the numbers are the true combined
+Wi-Fi + cellular up/down speed.
+
+
+## Status bar (real items)
+
+With **Animate the real status bar** on, AuraHUD also:
+
+- gives the battery / Wi-Fi / signal icons a gentle, **synchronised breathing glow**
+  (non-destructive layer animation — nothing of iOS is changed), and
+- draws an **animated accent underline** with a sweeping shimmer under the clock
+  on the left.
+
+It reattaches these if iOS rebuilds the bar. The first run logs the status-bar
+item class names to the **Log** tab (`com.aura.nethud`) so battery/Wi-Fi can be
+targeted precisely later.
+
+## Files
+
+| File | What it is |
+|------|------------|
+| `aurahud.js` | The tweak script — **edit this**. Heavily commented. |
+| `build.py` | Regenerates `source.json` and draws the icon from `aurahud.js`. |
+| `source.json` | A jinsb **source** (repo) with one package. This is what you install. |
+
+After editing `aurahud.js`, rebuild:
+
+```bash
+python3 aurahud/build.py
+```
+
+## Install / test
+
+jinsb reads sources over the network (local network is allowed), so the quickest
+loop is to serve this folder from your computer on the same Wi-Fi:
+
+```bash
+cd aurahud
+python3 -m http.server 8000
+```
+
+Then on the iPhone, in jinsb:
+
+1. **Sources** tab → **Add a source** → `http://<your-computer-ip>:8000/source.json`
+2. Open the source, enable **AuraHUD**.
+3. Go to the **Apps** tab and **Inject** (SpringBoard), or tap **Inject** so it
+   loads into SpringBoard.
+4. Adjust **Position / colour / motion** in the tweak's settings — changes apply
+   at once.
+
+If nothing appears, open jinsb → **Log** tab and look for lines tagged
+`com.aura.nethud` (the script logs build errors there).
+
+## Settings
+
+- **Position** — Center / Left / Right at the top edge.
+- **Distance from the top** — nudge it below the notch / clock.
+- **Text size**, **Accent colour**.
+- **Motion** — Full (bob + breathe + shimmer) / Subtle / Off.
+- **Translucent pill** — blur vs. solid dark.
+- **Fade when there is no traffic**.
+
+## Notes / ideas for v2
+
+- Show only one direction, or a combined total.
+- A mini live sparkline of the last ~30s of throughput.
+- Bits/s (Mbps) mode.
+- Tuck it "beside the bell" on devices that have the split status bar.
