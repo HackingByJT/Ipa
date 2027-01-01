@@ -1,0 +1,80 @@
+{
+ "name": "AuraHUD",
+ "description": "A modern animated network HUD for jinsb.",
+ "packages": [
+  {
+   "id": "com.aura.nethud",
+   "name": "AuraHUD",
+   "version": "1.0",
+   "author": "you",
+   "description": "A modern, animated network-speed HUD at the top of the screen: a translucent pill with bobbing arrows, a shimmer bar and a glow that heats up with real traffic.",
+   "section": "Status Bar",
+   "prefs": [
+    {
+     "key": "position",
+     "title": "Position",
+     "kind": "select",
+     "options": [
+      "Center",
+      "Left",
+      "Right"
+     ],
+     "default": "Center"
+    },
+    {
+     "key": "offsetY",
+     "title": "Distance from the top",
+     "kind": "slider",
+     "min": 0,
+     "max": 40,
+     "step": 1,
+     "default": 8
+    },
+    {
+     "key": "size",
+     "title": "Text size",
+     "kind": "slider",
+     "min": 8,
+     "max": 16,
+     "step": 1,
+     "default": 11
+    },
+    {
+     "key": "accent",
+     "title": "Accent colour",
+     "kind": "color",
+     "default": "3BA7FF"
+    },
+    {
+     "key": "motion",
+     "title": "Motion",
+     "kind": "select",
+     "options": [
+      "Full",
+      "Subtle",
+      "Off"
+     ],
+     "default": "Full"
+    },
+    {
+     "key": "glass",
+     "title": "Translucent pill",
+     "kind": "switch",
+     "default": true
+    },
+    {
+     "key": "hideIdle",
+     "title": "Fade when there is no traffic",
+     "kind": "switch",
+     "default": false
+    },
+    {
+     "kind": "note",
+     "title": "Up = upload, down = download, across Wi-Fi and cellular. Changes apply at once."
+    }
+   ],
+   "script": "// AuraHUD — a modern, animated network-speed HUD for the top of the screen.\n//\n// Runs inside SpringBoard as a jinsb script tweak. It reads the live byte counters\n// of the physical network interfaces with traffic(), turns the deltas into an\n// up/down speed, and shows them in a floating \"pill\" at the top of the display.\n//\n// \"Modern, with movement\":\n//   - a translucent rounded pill (blur when available),\n//   - up/down arrows that gently bob (GPU-side CABasicAnimation, no per-frame JS),\n//   - a thin accent bar underneath whose shimmer speeds up with real traffic,\n//   - colour + glow that \"heat up\" as throughput rises, and a soft idle fade.\n//\n// Engine notes (see resident.js): Objective-C selectors become JS names with ':'\n// turned into '_', e.g. [v setFrame:r] -> v.setFrame_(r). A CGRect is a flat\n// array [x, y, w, h]. Objects returned by a call are kept alive as long as a JS\n// variable holds them, so the window below survives until SpringBoard restarts.\n\n// -------------------------------------------------------------------- preferences\nconst P = () => ({\n  position: pref('position') || 'Center',         // Center | Left | Right\n  offsetY:  Number(pref('offsetY') ?? 8),         // points from the top edge\n  size:     Number(pref('size') ?? 11),           // font size\n  accentHex: pref('accent') || '3BA7FF',          // RRGGBB\n  glass:    pref('glass') !== false,              // blurred pill vs. solid\n  motion:   pref('motion') || 'Full',             // Full | Subtle | Off\n  hideIdle: pref('hideIdle') === true,            // fade when there is no traffic\n});\n\n// -------------------------------------------------------------------- tiny helpers\nconst TAG = 0x41755241;                           // 'AuRA'\nconst UIColor = () => cls('UIColor');\nconst num = x => cls('NSNumber').numberWithDouble_(x);\n\nfunction rgb(hex, fallback) {\n  hex = ('' + (hex || '')).replace(/[^0-9a-fA-F]/g, '');\n  if (hex.length !== 6) hex = fallback;\n  return [parseInt(hex.slice(0, 2), 16) / 255,\n          parseInt(hex.slice(2, 4), 16) / 255,\n          parseInt(hex.slice(4, 6), 16) / 255];\n}\nfunction color(c, a) {\n  return UIColor().colorWithRed_green_blue_alpha_(c[0], c[1], c[2], a === undefined ? 1 : a);\n}\n// mix two rgb triples, t in [0,1]\nconst mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];\n\nfunction fmt(bytesPerSec) {\n  const u = ['B', 'KB', 'MB', 'GB']; let i = 0, v = bytesPerSec;\n  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }\n  const s = v >= 100 ? Math.round(v).toString()\n          : v >= 10  ? v.toFixed(0)\n          :            v.toFixed(1);\n  return s + ' ' + u[i] + '/s';\n}\n\n// -------------------------------------------------------------------- state\nlet win = null, pill = null, blur = null, row = null,\n    upArrow = null, upText = null, dnArrow = null, dnText = null, bar = null;\nlet lastGot = 0, lastSent = 0, lastT = 0, primed = false;\nlet heat = 0, idleFade = 1;\nconst WHITE = [1, 1, 1];\n\n// A visible window to borrow a UIWindowScene from (needed for a new window to show).\nfunction someScene() {\n  try {\n    const ws = cls('UIWindow').allWindowsIncludingInternalWindows_onlyVisibleWindows_(true, true);\n    for (let i = 0; i < ws.length; i++) {\n      try { const s = ws[i].windowScene(); if (s) return s; } catch (e) {}\n    }\n  } catch (e) {}\n  return null;\n}\n\nfunction screen() {\n  const b = cls('UIScreen').mainScreen().bounds();   // [x, y, w, h]\n  return { w: b[2], h: b[3] };\n}\n\n// -------------------------------------------------------------------- build the HUD\nfunction build() {\n  const p = P(), sc = screen();\n  const accent = rgb(p.accentHex, '3BA7FF');\n\n  // A slim overlay window across the top; touches pass straight through.\n  const H = Math.max(22, p.size + 12);\n  win = cls('UIWindow').alloc().initWithFrame_([0, 0, sc.w, p.offsetY + H + 14]);\n  const scene = someScene(); if (scene) win.setWindowScene_(scene);\n  win.setWindowLevel_(10600);                        // above the status bar\n  win.setBackgroundColor_(UIColor().clearColor());\n  win.setUserInteractionEnabled_(false);\n  try { win.setHidden_(false); } catch (e) {}\n\n  // The pill.\n  pill = cls('UIView').alloc().initWithFrame_([0, p.offsetY, 160, H]);\n  pill.setTag_(TAG);\n  pill.setUserInteractionEnabled_(false);\n  pill.layer().setCornerRadius_(H / 2);\n  pill.layer().setMasksToBounds_(false);\n  pill.setClipsToBounds_(false);\n  if (p.glass) {\n    try {\n      const effect = cls('UIBlurEffect').effectWithStyle_(2);     // dark\n      blur = cls('UIVisualEffectView').alloc().initWithEffect_(effect);\n      blur.setFrame_([0, 0, 160, H]);\n      blur.layer().setCornerRadius_(H / 2);\n      blur.layer().setMasksToBounds_(true);\n      blur.setUserInteractionEnabled_(false);\n      pill.addSubview_(blur);\n    } catch (e) { blur = null; }\n  }\n  if (!blur) pill.setBackgroundColor_(color([0, 0, 0], 0.55));\n  // a faint hairline border + a coloured glow that will breathe\n  pill.layer().setBorderWidth_(0.5);\n  pill.layer().setBorderColor_(color(WHITE, 0.12).CGColor());\n  pill.layer().setShadowColor_(color(accent, 1).CGColor());\n  pill.layer().setShadowOffset_([0, 0]);\n  pill.layer().setShadowRadius_(7);\n  pill.layer().setShadowOpacity_(0.0);\n\n  // the text row\n  row = cls('UIView').alloc().initWithFrame_([0, 0, 160, H]);\n  row.setUserInteractionEnabled_(false);\n  upArrow = label('\\u2191', p.size, accent, true);\n  upText  = label('0 KB/s', p.size, WHITE, false);\n  dnArrow = label('\\u2193', p.size, accent, true);\n  dnText  = label('0 KB/s', p.size, WHITE, false);\n  [upArrow, upText, dnArrow, dnText].forEach(l => row.addSubview_(l));\n  pill.addSubview_(row);\n\n  // a thin accent shimmer bar under the text\n  bar = cls('UIView').alloc().initWithFrame_([0, H - 3, 160, 2]);\n  bar.setBackgroundColor_(color(accent, 0.9));\n  bar.layer().setCornerRadius_(1);\n  bar.setUserInteractionEnabled_(false);\n  pill.addSubview_(bar);\n\n  win.addSubview_(pill);\n\n  startMotion(p);\n  layout();\n}\n\nfunction label(text, size, c, bold) {\n  const l = cls('UILabel').alloc().init();\n  l.setText_(text);\n  const f = bold ? cls('UIFont').boldSystemFontOfSize_(size)\n                 : cls('UIFont').monospacedDigitSystemFontOfSize_weight_(size, 0.2);\n  l.setFont_(f);\n  l.setTextColor_(color(c, 1));\n  l.setUserInteractionEnabled_(false);\n  return l;\n}\n\n// -------------------------------------------------------------------- motion (GPU)\nfunction anim(layer, key, from, to, dur, rev) {\n  try {\n    const a = cls('CABasicAnimation').animationWithKeyPath_(key);\n    a.setFromValue_(num(from));\n    a.setToValue_(num(to));\n    a.setDuration_(dur);\n    a.setAutoreverses_(!!rev);\n    a.setRepeatCount_(1e9);\n    a.setTimingFunction_(cls('CAMediaTimingFunction').functionWithName_('easeInEaseOut'));\n    layer.addAnimation_forKey_(a, key);\n  } catch (e) { log('anim ' + key + ': ' + e); }\n}\nfunction startMotion(p) {\n  if (p.motion === 'Off') return;\n  const big = p.motion === 'Full';\n  // arrows bob up and down, out of phase\n  anim(upArrow.layer(), 'transform.translation.y', big ? -1.5 : -0.8, big ? 1.5 : 0.8, 1.1, true);\n  anim(dnArrow.layer(), 'transform.translation.y', big ? 1.5 : 0.8, big ? -1.5 : -0.8, 1.1, true);\n  // the whole pill breathes very slightly\n  if (big) anim(pill.layer(), 'transform.scale', 0.997, 1.012, 2.2, true);\n  // the accent bar shimmers; its speed reacts to traffic via layer.speed later\n  anim(bar.layer(), 'opacity', 0.35, 1.0, 0.9, true);\n}\n\n// -------------------------------------------------------------------- layout + paint\nfunction layout() {\n  if (!pill) return;\n  const p = P(), sc = screen();\n  const H = pill.bounds()[3];\n  const pad = 9, gap = 4, colGap = 12;\n\n  const widths = [upArrow, upText, dnArrow, dnText].map(l => { l.sizeToFit(); return l.frame()[2]; });\n  const hs = [upArrow, upText, dnArrow, dnText].map(l => l.frame()[3]);\n  const contentW = widths[0] + gap + widths[1] + colGap + widths[2] + gap + widths[3];\n  const pillW = Math.round(contentW + pad * 2);\n\n  let x = 0;\n  const place = (l, w, hh) => { l.setFrame_([x, (H - hh) / 2, w, hh]); x += w; };\n  x = pad;\n  place(upArrow, widths[0], hs[0]); x += gap;\n  place(upText,  widths[1], hs[1]); x += colGap;\n  place(dnArrow, widths[2], hs[2]); x += gap;\n  place(dnText,  widths[3], hs[3]);\n\n  row.setFrame_([0, 0, pillW, H]);\n  if (blur) blur.setFrame_([0, 0, pillW, H]);\n  bar.setFrame_([pad, H - 3, pillW - pad * 2, 2]);\n\n  let px;\n  if (p.position === 'Left')  px = 10;\n  else if (p.position === 'Right') px = sc.w - pillW - 10;\n  else px = (sc.w - pillW) / 2;\n  pill.setFrame_([Math.round(px), p.offsetY, pillW, H]);\n}\n\nfunction paint() {\n  const p = P();\n  const accent = rgb(p.accentHex, '3BA7FF');\n  // heat: 0 idle -> 1 busy, on a log scale of the faster direction\n  const bytes = Math.max(lastUp, lastDn);\n  const target = Math.min(1, Math.log2(1 + bytes / 1024) / 12);\n  heat += (target - heat) * 0.5;                    // ease toward target\n\n  // idle fade\n  const wantFade = p.hideIdle && heat < 0.02 ? 0.22 : 1;\n  idleFade += (wantFade - idleFade) * 0.25;\n  try { pill.setAlpha_(idleFade); } catch (e) {}\n\n  // arrow + text colour warms toward white-hot as it gets busy\n  const hot = mix(accent, WHITE, 0.6 * heat);\n  const textC = mix([0.92, 0.94, 0.98], WHITE, heat);\n  try {\n    upArrow.setTextColor_(color(hot, 1));\n    dnArrow.setTextColor_(color(hot, 1));\n    upText.setTextColor_(color(textC, 1));\n    dnText.setTextColor_(color(textC, 1));\n    bar.setBackgroundColor_(color(hot, 0.5 + 0.5 * heat));\n  } catch (e) {}\n\n  // glow and shimmer react to real traffic\n  try { pill.layer().setShadowOpacity_(0.15 + 0.6 * heat); } catch (e) {}\n  if (p.motion !== 'Off') { try { bar.layer().setSpeed_(0.6 + 2.4 * heat); } catch (e) {} }\n}\n\n// -------------------------------------------------------------------- the tick\nlet lastUp = 0, lastDn = 0;\nfunction tick() {\n  // (re)build if we lost the HUD (first run, rotation, SpringBoard rebuild)\n  try { if (!win || !pill || !pill.window()) build(); } catch (e) { log('build: ' + e); return; }\n\n  let got = 0, sent = 0;\n  try { const t = traffic(); got = t[0]; sent = t[1]; } catch (e) { return; }\n  const now = Date.now() / 1000;\n  if (!primed) { lastGot = got; lastSent = sent; lastT = now; primed = true; return; }\n  const dt = Math.max(0.2, now - lastT);\n  lastDn = Math.max(0, (got - lastGot)) / dt;       // download = bytes received\n  lastUp = Math.max(0, (sent - lastSent)) / dt;     // upload = bytes sent\n  lastGot = got; lastSent = sent; lastT = now;\n\n  try { upText.setText_(fmt(lastUp)); dnText.setText_(fmt(lastDn)); } catch (e) {}\n  layout();\n  paint();\n}\n\n// -------------------------------------------------------------------- lifecycle\nbuild();\nevery(1, tick);\nonPrefs(() => {                                     // rebuild cleanly when settings change\n  try { if (win) { win.setHidden_(true); } } catch (e) {}\n  win = pill = blur = row = upArrow = upText = dnArrow = dnText = bar = null;\n  primed = false;\n  build();\n});\nonSwitch(state => {\n  try { if (win) win.setHidden_(!state); } catch (e) {}\n});\n",
+   "iconData": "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"
+  }
+ ]
+}
