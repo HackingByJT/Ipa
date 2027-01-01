@@ -7,11 +7,26 @@ pill that moves:
 - blurred glass pill with a hairline border,
 - up/down arrows that gently bob (out of phase),
 - a thin accent bar underneath that **shimmers faster as traffic rises**,
+- **live sparkline** of recent throughput behind the text (decaying peak),
 - colour + glow that **heat up** toward white as throughput climbs,
 - an optional soft fade when the network is idle.
 
 It reads real byte counters (`traffic()`), so the numbers are the true combined
 Wi-Fi + cellular up/down speed.
+
+
+## Status bar (real items)
+
+With **Animate the real status bar** on, AuraHUD also:
+
+- gives the battery / Wi-Fi / signal icons a gentle, **synchronised breathing glow**
+  (non-destructive layer animation — nothing of iOS is changed), and
+- draws an **animated accent underline** with a sweeping shimmer under the clock
+  on the left.
+
+It reattaches these if iOS rebuilds the bar. The first run logs the status-bar
+item class names to the **Log** tab (`com.aura.nethud`) so battery/Wi-Fi can be
+targeted precisely later.
 
 ## Files
 
