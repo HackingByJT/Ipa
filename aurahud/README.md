@@ -44,25 +44,48 @@ python3 aurahud/build.py
 
 ## Install / test
 
-jinsb reads sources over the network (local network is allowed), so the quickest
-loop is to serve this folder from your computer on the same Wi-Fi:
+jinsb takes a source as a **base URL** and fetches `repo.json` from it (so point
+it at the *folder*, not at a `.html` page). The repo is private, so a
+`raw.githubusercontent.com` link will 404 — use one of these:
+
+### A) Local server on your computer (recommended, fully private)
+
+On a computer on the **same Wi-Fi**, get the files and serve the folder:
 
 ```bash
-cd aurahud
+git clone --branch claude/relaxed-ritchie-qn51t6 https://github.com/HackingByJT/Ipa
+cd Ipa/aurahud
 python3 -m http.server 8000
 ```
 
-Then on the iPhone, in jinsb:
+Find the computer's LAN IP (`ipconfig getifaddr en0` on macOS, `hostname -I` on
+Linux). Then in jinsb → **Sources** → **＋** → enter:
 
-1. **Sources** tab → **Add a source** → `http://<your-computer-ip>:8000/source.json`
-2. Open the source, enable **AuraHUD**.
-3. Go to the **Apps** tab and **Inject** (SpringBoard), or tap **Inject** so it
-   loads into SpringBoard.
-4. Adjust **Position / colour / motion** in the tweak's settings — changes apply
-   at once.
+```
+http://<computer-ip>:8000
+```
 
-If nothing appears, open jinsb → **Log** tab and look for lines tagged
-`com.aura.nethud` (the script logs build errors there).
+jinsb will fetch `http://<computer-ip>:8000/repo.json`. (A URL that already ends
+in `/repo.json` also works.) This matches jinsb's "a source from a computer on
+your network" — local networking is allowed by the app.
+
+### B) Make the repo public, then use GitHub raw
+
+If you make `HackingByJT/Ipa` public, add this base URL (jinsb appends
+`repo.json`):
+
+```
+https://raw.githubusercontent.com/HackingByJT/Ipa/refs/heads/claude/relaxed-ritchie-qn51t6/aurahud
+```
+
+### Then
+
+1. Open the **AuraHUD** source, enable the tweak.
+2. **Apps** tab → **Inject** (SpringBoard), or tap **Inject**.
+3. Tune **Position / colour / motion / sparkline / status bar** — applies at once.
+
+If nothing appears, open jinsb → **Log** and look for `com.aura.nethud` lines
+(the script logs build errors and, once, the status-bar item class names).
 
 ## Settings
 

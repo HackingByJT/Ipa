@@ -73,10 +73,13 @@ def main():
         "description": "A modern animated network HUD for jinsb.",
         "packages": [pkg],
     }
-    out = os.path.join(HERE, "source.json")
-    with open(out, "w", encoding="utf-8") as f:
-        json.dump(source, f, ensure_ascii=False, indent=1)
-    print("wrote", out, "(%d bytes)" % os.path.getsize(out))
+    # jinsb fetches "<source base URL>/repo.json", so write that name (and keep
+    # source.json as a readable duplicate).
+    for name in ("repo.json", "source.json"):
+        out = os.path.join(HERE, name)
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(source, f, ensure_ascii=False, indent=1)
+        print("wrote", out, "(%d bytes)" % os.path.getsize(out))
 
 if __name__ == "__main__":
     main()
