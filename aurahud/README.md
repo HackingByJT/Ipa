@@ -41,6 +41,11 @@ icons come back, so an old battery level never stays on screen.
 Coloured paint that hangs from the notch and gets longer with traffic. Only on
 iPhones with a notch. It is drawn over apps as well; touches go through it.
 
+## Icon spiral between pages
+
+Not part of AuraHUD: jinsb has it built in. **Tweaks** tab → **Cylinder** →
+Effect → **Beta382/Curl and Roll Away**.
+
 ## Files
 
 | File | What it is |
