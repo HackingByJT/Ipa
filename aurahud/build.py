@@ -38,7 +38,7 @@ def main():
     pkg = {
         "id": "com.aura.nethud",
         "name": "AuraHUD",
-        "version": "1.3",
+        "version": "1.4",
         "author": "you",
         "description": "A modern, animated network-speed HUD at the top of the screen: "
                        "a translucent pill with bobbing arrows, a shimmer bar and a glow "
@@ -47,8 +47,8 @@ def main():
         "prefs": [
             {"key": "position", "title": "Position", "kind": "select",
              "options": ["Center", "Left", "Right"], "default": "Center"},
-            {"key": "offsetY", "title": "Distance from the top", "kind": "slider",
-             "min": 0, "max": 40, "step": 1, "default": 8},
+            {"key": "offsetY", "title": "Distance from the top (Center: from the notch)", "kind": "slider",
+             "min": 0, "max": 40, "step": 1, "default": 2},
             {"key": "size", "title": "Text size", "kind": "slider",
              "min": 8, "max": 16, "step": 1, "default": 11},
             {"key": "accent", "title": "Accent colour", "kind": "color", "default": "3BA7FF"},
@@ -58,6 +58,13 @@ def main():
             {"key": "sparkline", "title": "Live sparkline behind the text", "kind": "switch", "default": True},
             {"key": "statusBar", "title": "Animate the real status bar (battery, Wi-Fi, clock)",
              "kind": "switch", "default": True},
+            {"key": "capsule", "title": "Battery capsule (replaces the icons on the right)",
+             "kind": "switch", "default": True},
+            {"key": "drips", "title": "Paint drips under the notch", "kind": "switch", "default": True},
+            {"key": "dripLength", "title": "Paint length", "kind": "slider",
+             "min": 40, "max": 180, "step": 5, "default": 100},
+            {"key": "dripTop", "title": "Move the paint up or down", "kind": "slider",
+             "min": -10, "max": 10, "step": 1, "default": 0},
             {"key": "hideIdle", "title": "Fade the pill when there is no traffic", "kind": "switch", "default": False},
             {"kind": "note", "title": "Up = upload, down = download, across Wi-Fi and cellular. "
                                       "The status-bar items get a pulsing glow and the clock "
