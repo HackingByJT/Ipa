@@ -28,6 +28,19 @@ It reattaches these if iOS rebuilds the bar. The first run logs the status-bar
 item class names to the **Log** tab (`com.aura.nethud`) so battery/Wi-Fi can be
 targeted precisely later.
 
+## Battery capsule
+
+Replaces the icons on the right with one capsule: percentage, Wi-Fi, four signal
+dots and a border that empties with the battery (green, yellow from 50%, red from
+20%). While it is on, other icons on that side (VPN, airplane mode, 5G) are hidden
+too. If jinsb goes to sleep, the capsule goes away within 30 seconds and the real
+icons come back, so an old battery level never stays on screen.
+
+## Paint drips
+
+Coloured paint that hangs from the notch and gets longer with traffic. Only on
+iPhones with a notch. It is drawn over apps as well; touches go through it.
+
 ## Files
 
 | File | What it is |
@@ -75,7 +88,7 @@ If nothing appears, open jinsb → **Log** tab and look for lines tagged
 
 ## Settings
 
-- **Position** — Center / Left / Right at the top edge.
+- **Position** — Center (below the notch, if there is one) / Left / Right.
 - **Distance from the top** — nudge it below the notch / clock.
 - **Text size**, **Accent colour**.
 - **Motion** — Full (bob + breathe + shimmer) / Subtle / Off.

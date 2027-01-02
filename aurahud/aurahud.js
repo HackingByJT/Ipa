@@ -1,11 +1,14 @@
 // AuraHUD — a modern, animated network HUD for the top of the screen.
 //
-// Runs inside SpringBoard as a jinsb script tweak. Three parts:
+// Runs inside SpringBoard as a jinsb script tweak. Five parts:
 //   1) a floating "pill" with the live up/down speed, now with a LIVE SPARKLINE
 //      of recent throughput behind the text;
 //   2) a pulsing accent glow on the real status-bar items (battery, Wi-Fi,
 //      signal, clock, date), removed again when the tweak is switched off;
-//   3) a thin animated accent underline under the clock/date on the left.
+//   3) a thin animated accent underline under the clock/date on the left;
+//   4) a battery capsule (percentage, Wi-Fi, signal dots) in place of the icons
+//      on the right;
+//   5) paint dripping from under the notch, longer with more traffic.
 //
 // Engine notes (resident.js): ObjC selectors become JS names with ':' -> '_',
 // e.g. [v setFrame:r] -> v.setFrame_(r). A CGRect is a flat array [x,y,w,h];
@@ -15,7 +18,7 @@
 // -------------------------------------------------------------------- preferences
 const P = () => ({
   position:  pref('position') || 'Center',
-  offsetY:   Number(pref('offsetY') ?? 8),
+  offsetY:   Number(pref('offsetY') ?? 2),
   size:      Number(pref('size') ?? 11),
   accentHex: pref('accent') || '3BA7FF',
   glass:     pref('glass') !== false,
@@ -23,6 +26,10 @@ const P = () => ({
   hideIdle:  pref('hideIdle') === true,
   sparkline: pref('sparkline') !== false,
   statusBar: pref('statusBar') !== false,      // animate the real status bar
+  capsule:   pref('capsule') !== false,
+  drips:     pref('drips') !== false,
+  dripLen:   Number(pref('dripLength') ?? 100),
+  dripTop:   Number(pref('dripTop') ?? 0),
 });
 
 // -------------------------------------------------------------------- helpers
@@ -59,11 +66,11 @@ function fmt(bps) {
   return s + ' ' + u[i] + '/s';
 }
 
-function anim(layer, key, from, to, dur, rev, begin, name) {
+function anim(layer, key, from, to, dur, rev, begin, name, times) {
   try {
     const a = cls('CABasicAnimation').animationWithKeyPath_(key);
     a.setFromValue_(num(from)); a.setToValue_(num(to));
-    a.setDuration_(dur); a.setAutoreverses_(!!rev); a.setRepeatCount_(1e9);
+    a.setDuration_(dur); a.setAutoreverses_(!!rev); a.setRepeatCount_(times || 1e9);
     if (begin !== undefined) a.setBeginTime_(begin);
     a.setTimingFunction_(cls('CAMediaTimingFunction').functionWithName_('easeInEaseOut'));
     layer.addAnimation_forKey_(a, name || key);
@@ -84,6 +91,14 @@ const FLAIR_EVERY = 5; let flairIn = 0;    // seconds between status-bar passes
 let logged = false;          // one-time class-tree discovery log
 
 function screen() { const b = cls('UIScreen').mainScreen().bounds(); return { w: b[2], h: b[3] }; }
+// Notch size by screen size in points; null on other screens. 12-series notches are wider.
+const NOTCHES = { '428x926': [162, 34], '390x844': [162, 34], '414x896': [210, 31], '375x812': [210, 31] };
+function notch() {
+  const s = screen(), n = NOTCHES[Math.round(s.w) + 'x' + Math.round(s.h)];
+  return n ? { w: n[0], h: n[1] } : null;
+}
+// In Center the notch would hide the pill, so it goes below it.
+const pillY = p => p.offsetY + (p.position === 'Center' && notch() ? notch().h : 0);
 function someScene() {
   try {
     const ws = cls('UIWindow').allWindowsIncludingInternalWindows_onlyVisibleWindows_(true, true);
@@ -108,14 +123,17 @@ function build() {
   const accent = rgb(p.accentHex, '3BA7FF');
   const H = Math.max(22, p.size + 12);
 
-  win = cls('UIWindow').alloc().initWithFrame_([0, 0, sc.w, p.offsetY + H + 14]);
+  win = cls('UIWindow').alloc().initWithFrame_([0, 0, sc.w, 260]);
   const scene = someScene(); if (scene) win.setWindowScene_(scene);
   win.setWindowLevel_(10600);
   win.setBackgroundColor_(UIColor().clearColor());
   win.setUserInteractionEnabled_(false);
   try { win.setHidden_(false); } catch (e) {}
 
-  pill = cls('UIView').alloc().initWithFrame_([0, p.offsetY, 160, H]);
+  buildDrips(p);
+  buildCapsule(p);
+
+  pill = cls('UIView').alloc().initWithFrame_([0, pillY(p), 160, H]);
   pill.setTag_(TAG);
   pill.setUserInteractionEnabled_(false);
   pill.layer().setCornerRadius_(H/2);
@@ -131,7 +149,7 @@ function build() {
       pill.addSubview_(blur);
     } catch (e) { blur = null; }
   }
-  if (!blur) pill.setBackgroundColor_(color([0,0,0], 0.55));
+  if (!blur || dripHolder) pill.setBackgroundColor_(color([0,0,0], 0.55));   // readable over paint
 
   // live sparkline, clipped to the pill, behind the text
   spark = cls('UIView').alloc().initWithFrame_([0,0,160,H]);
@@ -183,6 +201,145 @@ function startMotion(p) {
   anim(bar.layer(), 'opacity', 0.35, 1.0, 0.9, true);
 }
 
+// -------------------------------------------------------------------- paint drips
+// Plain views and repeating animations: once built, they cost nothing per tick.
+const PAINT = [[25,205,215],[25,90,200],[130,40,180],[220,30,110],[245,60,40],[250,140,30]]
+  .map(c => c.map(x => x / 255));
+//             width, length (share of the longest), seconds per cycle
+const DRIPS = [[2,.50,3.4],[4,.70,4.6],[3,.35,2.9],[5,.80,5.2],[2,.78,3.8],[3,.40,3.1],[4,.60,4.3],[2,.25,2.6],
+               [3,.38,3.3],[5,.60,4.9],[3,.68,3.7],[4,.72,4.5],[5,1.0,5.6],[3,.45,3.0],[4,.70,4.1],[2,.30,2.8]];
+let dripHolder = null, dripY = 0;
+
+function paintAt(t) {
+  const x = Math.min(0.999, Math.max(0, t)) * (PAINT.length - 1), i = Math.floor(x);
+  return mix(PAINT[i], PAINT[i+1], x - i);
+}
+function box(parent, frame, c, radius) {
+  const v = cls('UIView').alloc().initWithFrame_(frame);
+  v.setUserInteractionEnabled_(false);
+  if (c) v.setBackgroundColor_(color(c, 1));
+  if (radius) v.layer().setCornerRadius_(radius);
+  parent.addSubview_(v);
+  return v;
+}
+
+function buildDrips(p) {
+  dripHolder = null;
+  const n = notch();
+  if (!p.drips || !n) return;
+  const x0 = (screen().w - n.w) / 2, top = n.h + p.dripTop, L = p.dripLen;
+
+  // the wet edge: the part above the notch's bottom line is hidden by the notch
+  const edge = [x0, top - 16, n.w, 20];
+  const glow = box(win, edge, PAINT[4], 10);
+  glow.layer().setShadowColor_(cg(PAINT[4], 1));
+  glow.layer().setShadowOffset_([0, 0]);
+  glow.layer().setShadowRadius_(7);
+  glow.layer().setShadowOpacity_(0.9);
+
+  // drips slide inside a clip that starts at the edge, so their tops never show
+  const clip = box(win, [x0, top, n.w, L + 8], null, 0);
+  clip.setClipsToBounds_(true);
+  dripY = dripRest(p, 0);
+  dripHolder = box(clip, [0, dripY, n.w, L], null, 0);
+  const inset = 10, gap = (n.w - 2*inset) / (DRIPS.length - 1);
+  DRIPS.forEach(([w, len, secs], i) => {
+    const h = L * len, x = inset + i*gap - w/2, c = paintAt(i / (DRIPS.length - 1));
+    // starts L above the clip, so it still reaches the edge when pulled up
+    const d = box(dripHolder, [x, -L, w, L + h], c, w/2);
+    box(d, [-1, L + h - w - 3, w + 2, w + 3], c, (w+2)/2);      // the drop at the tip
+    if (p.motion !== 'Off')
+      anim(d.layer(), 'transform.translation.y', -h * (p.motion === 'Full' ? 0.45 : 0.2), 0, secs, true);
+  });
+
+  const lip = box(win, edge, null, 10);
+  lip.setClipsToBounds_(true);
+  const N = 27, sw = n.w / N;
+  for (let i = 0; i < N; i++) box(lip, [i*sw, 0, sw + 0.5, 20], paintAt(i / (N-1)), 0);
+}
+
+// Idle paint hangs at 60% of its length; heavy traffic lets it all the way down.
+const dripRest = (p, h) => -Math.round(p.dripLen * 0.4 * (1 - h));
+function flowDrips(p, h) {
+  if (!dripHolder) return;
+  const y = dripRest(p, h), from = dripY - y;
+  if (!from) return;
+  dripY = y;
+  dripHolder.setFrame_([0, y, notch().w, p.dripLen]);
+  if (p.motion !== 'Off') anim(dripHolder.layer(), 'transform.translation.y', from, 0, 0.9, false, undefined, 'aura_flow', 1);
+}
+
+// -------------------------------------------------------------------- battery capsule
+// The capsule and the hiding of the real icons are both short animations renewed on
+// every status-bar pass. If the script stops (jinsb asleep), they run out and the real
+// icons come back, instead of a frozen battery level staying on screen.
+const LEASE = 30, HIDE = 'aura_hide', SHOW = 'aura_show';
+const CAP_W = 96, CAP_H = 25;
+const GREEN = [0.19,0.82,0.35], YELLOW = [1,0.8,0], RED = [1,0.23,0.19], GREY = [0.3,0.3,0.32];
+let cap = null, capFill = null, capRing = null, capText = null, capWifi = null, capDots = null, capDot = [], capSeen = '';
+
+function ring(parent, c) {
+  const r = box(parent, [0, 0, CAP_W, CAP_H], null, CAP_H/2);
+  r.layer().setBorderWidth_(2);
+  r.layer().setBorderColor_(cg(c, 1));
+  return r;
+}
+function buildCapsule(p) {
+  cap = null; capSeen = '';
+  if (!p.capsule) return;
+  const sc = screen(), n = notch();
+  const left = n ? (sc.w + n.w) / 2 : sc.w - CAP_W - 40;       // free space right of the notch
+  const c = box(win, [Math.round((left + sc.w - CAP_W) / 2), 12.5, CAP_W, CAP_H], [0,0,0], CAP_H/2);
+  c.setAlpha_(0);                                               // shown only by the SHOW lease
+  ring(c, GREY);
+  capFill = box(c, [0, 0, CAP_W, CAP_H], null, 0);              // its width is the battery level
+  capFill.setClipsToBounds_(true);
+  capRing = ring(capFill, GREEN);
+  capText = label('', 12, WHITE, true);
+  c.addSubview_(capText);
+  capWifi = cls('UIImageView').alloc().initWithFrame_([0, 0, 17, 13]);
+  capWifi.setImage_(cls('UIImage').systemImageNamed_('wifi'));
+  capWifi.setContentMode_(1);                                   // aspect fit
+  capWifi.setTintColor_(color(WHITE, 1));
+  c.addSubview_(capWifi);
+  capDots = box(c, [(CAP_W - 32) / 2, CAP_H - 4.5, 32, 4.5], [0,0,0], 0);
+  capDot = [0,1,2,3].map(i => box(capDots, [3 + i*7.5, 0.5, 3.5, 3.5], GREY, 1.75));
+  cap = c;
+}
+
+// 0..1, or null if iOS does not say
+function battery() {
+  const d = cls('UIDevice').currentDevice();
+  d.setBatteryMonitoringEnabled_(true);
+  const level = Number(d.batteryLevel()), state = Number(d.batteryState());
+  return level >= 0 && level <= 1 ? { level, charging: state === 2 || state === 3 } : null;
+}
+
+// net: { wifi: bool, bars: 0..4 or -1 if unknown }. Returns false when there is nothing true to show.
+function updateCapsule(net) {
+  if (!cap) return false;
+  const b = battery();
+  if (!b) return false;
+  const pct = Math.round(b.level * 100);
+  const now = [pct, b.charging, net.wifi, net.bars].join();
+  if (now !== capSeen) {
+    const c = b.charging || pct > 50 ? GREEN : pct > 20 ? YELLOW : RED;
+    capRing.layer().setBorderColor_(cg(c, 1));
+    capFill.setFrame_([0, 0, CAP_W * b.level, CAP_H]);
+    capText.setText_((b.charging ? '\u26A1\uFE0E' : '') + pct + '%');
+    capText.sizeToFit();
+    const f = capText.frame(), total = f[2] + (net.wifi ? 23 : 0), x = (CAP_W - total) / 2;
+    capText.setFrame_([x, (CAP_H - f[3]) / 2, f[2], f[3]]);
+    capWifi.setHidden_(!net.wifi);
+    capWifi.setFrame_([x + f[2] + 6, (CAP_H - 13) / 2, 17, 13]);
+    capDots.setHidden_(net.bars < 0);
+    capDot.forEach((d, i) => d.setBackgroundColor_(color(i < net.bars ? WHITE : GREY, 1)));
+    capSeen = now;
+  }
+  anim(cap.layer(), 'opacity', 1, 1, LEASE, false, undefined, SHOW, 1);
+  return true;
+}
+
 // -------------------------------------------------------------------- sparkline
 function sparkPath(w, h) {
   const path = cls('UIBezierPath').bezierPath();
@@ -221,7 +378,7 @@ function layout() {
   bar.setFrame_([pad, H-3, pillW-pad*2, 2]);
 
   let px = p.position === 'Left' ? 10 : p.position === 'Right' ? sc.w-pillW-10 : (sc.w-pillW)/2;
-  pill.setFrame_([Math.round(px), p.offsetY, pillW, H]);
+  pill.setFrame_([Math.round(px), pillY(p), pillW, H]);
 }
 
 function paint() {
@@ -244,6 +401,7 @@ function paint() {
       bar.setBackgroundColor_(color(hot, 0.5+0.5*h));
       sparkLayer.setFillColor_(cg(hot, 0.14+0.22*h));
       sparkLayer.setStrokeColor_(cg(hot, 0.6+0.4*h));
+      flowDrips(p, h);
     } catch (e) {}
   }
   try { pill.layer().setShadowOpacity_(0.15+0.6*heat); } catch (e) {}
@@ -314,21 +472,44 @@ function clockUnderline(fg, clock, accent, motion) {
   if (motion !== 'Off') anim(ul.layer(), 'opacity', 0.4, 1.0, 1.4, true);
 }
 
-function flairBar(fg, accent, motion, seen) {
-  const nodes = []; collect(fg, 0, nodes);
+// Wi-Fi and mobile signal, as the real icons show them.
+function readNet(nodes) {
+  const net = { wifi: false, bars: -1 };
+  for (const n of nodes) {
+    const wifi = /wifi/i.test(n.cn);
+    if ((!wifi && !/cellular/i.test(n.cn)) || n.v.isHidden()) continue;
+    if (wifi) { net.wifi = true; continue; }
+    try {
+      const k = Number(n.v.numberOfActiveBars());
+      if (k >= 0 && k <= 4) net.bars = Math.max(net.bars, k);
+    } catch (e) {}                                       // not the signal view itself
+  }
+  return net;
+}
+
+function flairBar(fg, nodes, p, accent, capsuleOn) {
   const clocks = nodes.filter(n => n.isClock).map(n => n.v);
+  const middle = fg.bounds()[2] / 2;
 
   for (let i = 0; i < nodes.length; ) {
     const n = nodes[i];
-    if (!logged) seen[n.cn] = (seen[n.cn] || 0) + 1;
-    let glow = n.isClock;
-    if (!glow && !n.holdsClock) {
+    let item = n.isClock;
+    if (!item && !n.holdsClock) {
       const b = n.v.bounds();
-      glow = b[2] > 2 && b[3] > 2 && b[2] < 80;          // an icon
+      item = b[2] > 2 && b[3] > 2 && b[2] < 80;          // an icon
+      if (item && capsuleOn && fg.convertRect_fromView_(b, n.v)[0] > middle) {
+        const layer = n.v.layer();
+        flairLayers.push(layer);
+        layer.removeAnimationForKey_(BREATH);
+        anim(layer, 'opacity', 0, 0, LEASE, false, undefined, HIDE, 1);
+        i = n.end;
+        continue;
+      }
     }
-    if (glow) glowItem(n.v, accent, motion);
-    i = glow ? n.end : i + 1;                            // a glowing view covers its children
+    if (item && p.statusBar) glowItem(n.v, accent, p.motion);
+    i = item ? n.end : i + 1;                            // an item covers its children
   }
+  if (!p.statusBar) return;
 
   // Underline the lowest visible one, so the line sits below the date if there is one.
   let low = null, lowY = -1;
@@ -337,32 +518,42 @@ function flairBar(fg, accent, motion, seen) {
     const fr = fg.convertRect_fromView_(c.bounds(), c);
     if (fr[1] + fr[3] > lowY) { low = c; lowY = fr[1] + fr[3]; }
   }
-  if (low) clockUnderline(fg, low, accent, motion);
-  return clocks.length;
+  if (low) clockUnderline(fg, low, accent, p.motion);
 }
 
 function flair() {
   const p = P();
-  if (!enabled || !p.statusBar) return;
+  if (!enabled || !(p.statusBar || p.capsule)) return;
   const accent = rgb(p.accentHex, '3BA7FF');
-  const fgs = views('STUIStatusBarForegroundView');
-  const seen = {}; let clocks = 0;
-  flairLayers = [];                                      // rebuilt on every pass
+  const fgs = views('STUIStatusBarForegroundView'), bars = [];
   for (let i = 0; i < fgs.length; i++) {
-    try { clocks += flairBar(fgs[i], accent, p.motion, seen); }
+    const nodes = [];
+    try { collect(fgs[i], 0, nodes); bars.push([fgs[i], nodes]); }
+    catch (e) { if (!logged) log('status bar: ' + e); }
+  }
+  const all = [].concat(...bars.map(b => b[1])), net = readNet(all);
+  let capsuleOn = false;
+  try { capsuleOn = updateCapsule(net); } catch (e) { if (!logged) log('capsule: ' + e); }
+
+  flairLayers = [];                                      // rebuilt on every pass
+  for (const [fg, nodes] of bars) {
+    try { flairBar(fg, nodes, p, accent, capsuleOn); }
     catch (e) { if (!logged) log('flair: ' + e); }
   }
   if (!logged) {
     logged = true;
+    const seen = {};
+    for (const n of all) seen[n.cn] = (seen[n.cn] || 0) + 1;
     log('status bar: ' + fgs.length + ' bar(s), ' + flairLayers.length + ' item(s), ' +
-        clocks + ' clock/date label(s); classes: ' + JSON.stringify(seen));
+        all.filter(n => n.isClock).length + ' clock/date label(s); capsule ' + (capsuleOn ? 'on ' + capSeen : 'off') +
+        '; notch ' + JSON.stringify(notch()) + '; classes: ' + JSON.stringify(seen));
   }
 }
 
 function clearFlair() {
   for (const l of flairLayers) {
     try {
-      l.removeAnimationForKey_(GLOW); l.removeAnimationForKey_(BREATH);
+      l.removeAnimationForKey_(GLOW); l.removeAnimationForKey_(BREATH); l.removeAnimationForKey_(HIDE);
       l.setShadowOpacity_(0);
     } catch (e) {}
   }
