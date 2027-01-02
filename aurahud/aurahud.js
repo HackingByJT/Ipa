@@ -39,7 +39,16 @@ function rgb(hex, fallback) {
           parseInt(hex.slice(2, 4), 16) / 255,
           parseInt(hex.slice(4, 6), 16) / 255];
 }
-const color = (c, a) => UIColor().colorWithRed_green_blue_alpha_(c[0], c[1], c[2], a === undefined ? 1 : a);
+// CGColor() returns a raw pointer that dies with its UIColor. Every UIColor is kept
+// here for good: if JS lets one go before the pointer is used, SpringBoard crashes.
+// Callers must therefore use a small, fixed set of colours (see HEAT_STEPS).
+const kept = new Map();
+function color(c, a) {
+  const q = [c[0], c[1], c[2], a === undefined ? 1 : a].map(x => Math.round(x * 255) / 255);
+  const k = q.join();
+  if (!kept.has(k)) kept.set(k, UIColor().colorWithRed_green_blue_alpha_(q[0], q[1], q[2], q[3]));
+  return kept.get(k);
+}
 const cg = (c, a) => color(c, a).CGColor();
 const mix = (a, b, t) => [a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t];
 
@@ -69,6 +78,9 @@ let lastUp=0, lastDn=0, heat=0, idleFade=1;
 const HIST = 48; const hist = new Array(HIST).fill(0); let peak = 1;
 let flairLayers = [];        // status-bar layers we animated, for cleanup
 let enabled = true;          // false while the tweak is switched off
+const HEAT_STEPS = 8; let heatStep = -1;   // colours change only between steps
+let sparkBez = null;         // owns the CGPath the sparkline layer was given
+const FLAIR_EVERY = 5; let flairIn = 0;    // seconds between status-bar passes
 let logged = false;          // one-time class-tree discovery log
 
 function screen() { const b = cls('UIScreen').mainScreen().bounds(); return { w: b[2], h: b[3] }; }
@@ -157,6 +169,7 @@ function build() {
   pill.addSubview_(bar);
 
   win.addSubview_(pill);
+  heatStep = -1;
   startMotion(p);
   layout();
 }
@@ -203,7 +216,8 @@ function layout() {
   row.setFrame_([0,0,pillW,H]);
   if (blur) blur.setFrame_([0,0,pillW,H]);
   spark.setFrame_([0,0,pillW,H]);
-  try { sparkLayer.setFrame_([0,0,pillW,H]); sparkLayer.setPath_(sparkPath(pillW, H).CGPath()); } catch (e) {}
+  try { sparkLayer.setFrame_([0,0,pillW,H]); 
+    const bez = sparkPath(pillW, H); sparkLayer.setPath_(bez.CGPath()); sparkBez = bez; } catch (e) {}
   bar.setFrame_([pad, H-3, pillW-pad*2, 2]);
 
   let px = p.position === 'Left' ? 10 : p.position === 'Right' ? sc.w-pillW-10 : (sc.w-pillW)/2;
@@ -219,41 +233,44 @@ function paint() {
   idleFade += (wantFade - idleFade) * 0.25;
   try { pill.setAlpha_(idleFade); } catch (e) {}
 
-  const hot = mix(accent, WHITE, 0.6*heat);
-  const textC = mix([0.92,0.94,0.98], WHITE, heat);
-  try {
-    upArrow.setTextColor_(color(hot,1)); dnArrow.setTextColor_(color(hot,1));
-    upText.setTextColor_(color(textC,1)); dnText.setTextColor_(color(textC,1));
-    bar.setBackgroundColor_(color(hot, 0.5+0.5*heat));
-    sparkLayer.setFillColor_(cg(hot, 0.14+0.22*heat));
-    sparkLayer.setStrokeColor_(cg(hot, 0.6+0.4*heat));
-  } catch (e) {}
+  const step = Math.round(heat * HEAT_STEPS);
+  if (step !== heatStep) {
+    heatStep = step;
+    const h = step / HEAT_STEPS;
+    const hot = mix(accent, WHITE, 0.6*h), textC = mix([0.92,0.94,0.98], WHITE, h);
+    try {
+      upArrow.setTextColor_(color(hot,1)); dnArrow.setTextColor_(color(hot,1));
+      upText.setTextColor_(color(textC,1)); dnText.setTextColor_(color(textC,1));
+      bar.setBackgroundColor_(color(hot, 0.5+0.5*h));
+      sparkLayer.setFillColor_(cg(hot, 0.14+0.22*h));
+      sparkLayer.setStrokeColor_(cg(hot, 0.6+0.4*h));
+    } catch (e) {}
+  }
   try { pill.layer().setShadowOpacity_(0.15+0.6*heat); } catch (e) {}
   if (p.motion !== 'Off') { try { bar.layer().setSpeed_(0.6+2.4*heat); } catch (e) {} }
 }
 
 // -------------------------------------------------------------------- status-bar flair
 // We only add a layer shadow, keyed layer animations and one tagged underline.
-// flair() runs every second, so each step must be a no-op when already applied:
+// flair() runs again and again, so each step must be a no-op when already applied:
 // re-adding an animation restarts it and it never gets past its first frames.
 const GLOW = 'aura_glow', BREATH = 'aura_breath';
 const classOf = v => '' + v.class().description();
 
 // The visible text of a status-bar label, or null for any other kind of view.
-function textOf(v) {
-  if (!/StringView|^UILabel$/.test(classOf(v))) return null;
-  return '' + (v.text() || '');
-}
+const textOf = (v, cn) => /StringView|^UILabel$/.test(cn) ? '' + (v.text() || '') : null;
 // "20:04", "8.04 PM", "Fri 01/01/2027"
 const isTimeOrDate = t => t !== null && /\d{1,2}[:.]\d{2}|\d{1,2}[\/-]\d{1,2}/.test(t);
 
 function glowItem(view, accent, motion) {
   const layer = view.layer();
   flairLayers.push(layer);
-  layer.setShadowColor_(cg(accent, 1));
-  layer.setShadowOffset_([0, 0]);
-  layer.setShadowRadius_(5);
-  layer.setShadowOpacity_(1);
+  if (!(layer.shadowOpacity() >= 1)) {
+    layer.setShadowColor_(cg(accent, 1));
+    layer.setShadowOffset_([0, 0]);
+    layer.setShadowRadius_(5);
+    layer.setShadowOpacity_(1);
+  }
   if (motion === 'Off') return;
   const full = motion === 'Full';
   if (!layer.animationForKey_(GLOW))
@@ -264,12 +281,23 @@ function glowItem(view, accent, motion) {
     anim(layer, 'opacity', full ? 0.55 : 0.8, 1.0, 1.4, true, undefined, BREATH);
 }
 
-// Calls fn on every descendant; fn returns true to skip that view's children.
-function walk(view, depth, fn) {
-  if (depth > 6) return;
-  let subs; try { subs = view.subviews(); } catch (e) { return; }
-  const n = subs ? subs.length : 0;
-  for (let i = 0; i < n; i++) { const c = subs[i]; if (!fn(c)) walk(c, depth+1, fn); }
+// Reads the tree below view once. Every native call is a round trip into SpringBoard,
+// so the rest of the pass works on these nodes instead of asking again.
+function collect(view, depth, out) {
+  let hasClock = false;
+  const subs = view.subviews(), n = subs ? subs.length : 0;
+  for (let i = 0; i < n; i++) {
+    const v = subs[i];
+    if (v.tag() === UL_TAG) continue;                    // our own underline
+    const cn = classOf(v), node = { v, cn, end: 0 };
+    node.isClock = isTimeOrDate(textOf(v, cn));
+    out.push(node);
+    const inside = depth < 6 && !node.isClock && collect(v, depth + 1, out);
+    node.holdsClock = inside;
+    node.end = out.length;                               // index just past its descendants
+    hasClock = hasClock || inside || node.isClock;
+  }
+  return hasClock;
 }
 
 function clockUnderline(fg, clock, accent, motion) {
@@ -287,21 +315,20 @@ function clockUnderline(fg, clock, accent, motion) {
 }
 
 function flairBar(fg, accent, motion, seen) {
-  const clocks = [];
-  walk(fg, 0, v => { if (isTimeOrDate(textOf(v))) clocks.push(v); });
+  const nodes = []; collect(fg, 0, nodes);
+  const clocks = nodes.filter(n => n.isClock).map(n => n.v);
 
-  walk(fg, 0, v => {
-    const cn = classOf(v);
-    seen[cn] = (seen[cn] || 0) + 1;
-    if (v.tag() === UL_TAG) return true;                 // our own underline
-    const isClock = isTimeOrDate(textOf(v));
-    const b = v.bounds();
-    const isIcon = b[2] > 2 && b[3] > 2 && b[2] < 80 &&
-                   !clocks.some(c => c.isDescendantOfView_(v));
-    if (!isClock && !isIcon) return false;               // a container: look inside
-    glowItem(v, accent, motion);
-    return true;
-  });
+  for (let i = 0; i < nodes.length; ) {
+    const n = nodes[i];
+    if (!logged) seen[n.cn] = (seen[n.cn] || 0) + 1;
+    let glow = n.isClock;
+    if (!glow && !n.holdsClock) {
+      const b = n.v.bounds();
+      glow = b[2] > 2 && b[3] > 2 && b[2] < 80;          // an icon
+    }
+    if (glow) glowItem(n.v, accent, motion);
+    i = glow ? n.end : i + 1;                            // a glowing view covers its children
+  }
 
   // Underline the lowest visible one, so the line sits below the date if there is one.
   let low = null, lowY = -1;
@@ -369,7 +396,10 @@ function tick() {
   try { upText.setText_(fmt(lastUp)); dnText.setText_(fmt(lastDn)); } catch (e) {}
   layout();
   paint();
-  try { flair(); } catch (e) { log('flair: ' + e); }
+  if (--flairIn <= 0) {
+    flairIn = FLAIR_EVERY;
+    try { flair(); } catch (e) { log('flair: ' + e); }
+  }
 }
 
 // -------------------------------------------------------------------- lifecycle
@@ -379,11 +409,11 @@ onPrefs(() => {
   try { clearFlair(); } catch (e) {}
   try { if (win) win.setHidden_(true); } catch (e) {}
   win=pill=blur=spark=sparkLayer=row=upArrow=upText=dnArrow=dnText=bar=null;
-  primed=false; logged=false;
+  primed=false; logged=false; flairIn=0;
   build();
 });
 onSwitch(state => {
-  enabled = !!state;
+  enabled = !!state; flairIn = 0;
   try { if (win) win.setHidden_(!state); } catch (e) {}
   if (!state) { try { clearFlair(); } catch (e) {} }
 });
