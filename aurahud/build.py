@@ -38,7 +38,7 @@ def main():
     pkg = {
         "id": "com.aura.nethud",
         "name": "AuraHUD",
-        "version": "1.5",
+        "version": "1.6",
         "author": "you",
         "description": "A modern, animated network-speed HUD at the top of the screen: "
                        "a translucent pill with bobbing arrows, a shimmer bar and a glow "
@@ -58,6 +58,12 @@ def main():
             {"key": "sparkline", "title": "Live sparkline behind the text", "kind": "switch", "default": True},
             {"key": "statusBar", "title": "Animate the real status bar (battery, Wi-Fi, clock)",
              "kind": "switch", "default": True},
+            {"key": "clock", "title": "Clock and date capsule (replaces the clock on the left)",
+             "kind": "switch", "default": True},
+            {"key": "clockFormat", "title": "Clock", "kind": "choice",
+             "options": ["24 h", "12 h"], "default": "24 h"},
+            {"key": "dateLanguage", "title": "Date language", "kind": "choice",
+             "options": ["Español", "English"], "default": "Español"},
             {"key": "capsule", "title": "Battery capsule (replaces the icons on the right)",
              "kind": "switch", "default": True},
             {"key": "drips", "title": "Paint drips under the notch", "kind": "switch", "default": True},

@@ -36,6 +36,13 @@ dots and a border that empties with the battery (green, yellow from 50%, red fro
 too. If jinsb goes to sleep, the capsule goes away within 30 seconds and the real
 icons come back, so an old battery level never stays on screen.
 
+## Clock capsule
+
+Replaces the clock and date on the left: time, weekday and date, with a border in
+the colours of the paint that lights up with the seconds. The icon beside the real
+clock (the location arrow) moves into it. 24 h or 12 h, Spanish or English. Like the
+battery capsule, it gives way to the real clock if the script stops.
+
 ## Paint drips
 
 Coloured paint that hangs from the notch and gets longer with traffic. Only on

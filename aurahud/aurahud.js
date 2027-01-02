@@ -1,6 +1,6 @@
 // AuraHUD — a modern, animated network HUD for the top of the screen.
 //
-// Runs inside SpringBoard as a jinsb script tweak. Five parts:
+// Runs inside SpringBoard as a jinsb script tweak. Six parts:
 //   1) a floating "pill" with the live up/down speed, now with a LIVE SPARKLINE
 //      of recent throughput behind the text;
 //   2) a pulsing accent glow on the real status-bar items (battery, Wi-Fi,
@@ -8,7 +8,9 @@
 //   3) a thin animated accent underline under the clock/date on the left;
 //   4) a battery capsule (percentage, Wi-Fi, signal dots) in place of the icons
 //      on the right;
-//   5) paint dripping from under the notch, longer with more traffic.
+//   5) paint dripping from under the notch, longer with more traffic;
+//   6) a clock capsule (time, weekday, date, seconds around the edge) in place of
+//      the clock on the left.
 //
 // Engine notes (resident.js): ObjC selectors become JS names with ':' -> '_',
 // e.g. [v setFrame:r] -> v.setFrame_(r). A CGRect is a flat array [x,y,w,h];
@@ -27,6 +29,9 @@ const P = () => ({
   sparkline: pref('sparkline') !== false,
   statusBar: pref('statusBar') !== false,      // animate the real status bar
   capsule:   pref('capsule') !== false,
+  clock:     pref('clock') !== false,
+  hours12:   pref('clockFormat') === '12 h',
+  english:   pref('dateLanguage') === 'English',
   drips:     pref('drips') !== false,
   dripLen:   Number(pref('dripLength') ?? 100),
   dripTop:   Number(pref('dripTop') ?? 0),
@@ -132,6 +137,7 @@ function build() {
 
   buildDrips(p);
   buildCapsule(p);
+  buildClock(p);
 
   pill = cls('UIView').alloc().initWithFrame_([0, pillY(p), 160, H]);
   pill.setTag_(TAG);
@@ -278,8 +284,8 @@ const CAP_W = 96, CAP_H = 25;
 const GREEN = [0.19,0.82,0.35], YELLOW = [1,0.8,0], RED = [1,0.23,0.19], GREY = [0.3,0.3,0.32];
 let cap = null, capFill = null, capRing = null, capText = null, capWifi = null, capDots = null, capDot = [], capSeen = '';
 
-function ring(parent, c) {
-  const r = box(parent, [0, 0, CAP_W, CAP_H], null, CAP_H/2);
+function ring(parent, c, w, x) {
+  const r = box(parent, [x || 0, 0, w || CAP_W, CAP_H], null, CAP_H/2);
   r.layer().setBorderWidth_(2);
   r.layer().setBorderColor_(cg(c, 1));
   return r;
@@ -337,6 +343,85 @@ function updateCapsule(net) {
     capSeen = now;
   }
   anim(cap.layer(), 'opacity', 1, 1, LEASE, false, undefined, SHOW, 1);
+  return true;
+}
+
+// -------------------------------------------------------------------- clock capsule
+// Same lease as the battery capsule: if the script stops, the real clock comes back.
+const CLK_W = 112, CLK_SEG = 12;                                // one segment of the border = 5 seconds
+const DAYS = { es: ['DOM','LUN','MAR','MI\u00C9','JUE','VIE','S\u00C1B'], en: ['SUN','MON','TUE','WED','THU','FRI','SAT'] };
+const MONTHS = { es: ['ENE','FEB','MAR','ABR','MAY','JUN','JUL','AGO','SEP','OCT','NOV','DIC'],
+                 en: ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'] };
+let clk = null, clkTime = null, clkDay = null, clkDate = null, clkIcon = null, clkSeg = [], clkLit = -1, clkSeen = '', clkHasIcon = false;
+
+function buildClock(p) {
+  clk = null; clkSeen = ''; clkLit = -1; clkHasIcon = false;
+  if (!p.clock) return;
+  const sc = screen(), n = notch();
+  const room = n ? (sc.w - n.w) / 2 : CLK_W + 40;               // free space left of the notch
+  const c = box(win, [Math.round((room - CLK_W) / 2), 12.5, CLK_W, CAP_H], [0,0,0], CAP_H/2);
+  c.setAlpha_(0);                                               // shown only by the SHOW lease
+  // the border in the colours of the paint: each segment is a window onto a ring of its own
+  const w = CLK_W / CLK_SEG;
+  clkSeg = [];
+  for (let i = 0; i < CLK_SEG; i++) {
+    const seg = box(c, [i*w, 0, w, CAP_H], null, 0);
+    seg.setClipsToBounds_(true);
+    ring(seg, paintAt(i / (CLK_SEG - 1)), CLK_W, -i*w);
+    clkSeg.push(seg);
+  }
+  clkTime = label('', 15, WHITE, false);
+  clkTime.setFont_(cls('UIFont').monospacedDigitSystemFontOfSize_weight_(15, 0.4));
+  clkDay = label('', 8, rgb(p.accentHex, '3BA7FF'), true);
+  clkDate = label('', 8, WHITE, true);
+  clkIcon = cls('UIImageView').alloc().initWithFrame_([0, 0, 10, 10]);
+  clkIcon.setContentMode_(1);
+  clkIcon.setTintColor_(color(WHITE, 1));
+  clkIcon.setHidden_(true);
+  [clkTime, clkDay, clkDate, clkIcon].forEach(v => c.addSubview_(v));
+  clk = c;
+}
+
+// Every second, but it only talks to SpringBoard when something on it changes.
+function paintClock(p, now) {
+  if (!clk) return;
+  const d = new Date(now * 1000), lang = p.english ? 'en' : 'es';
+  const h = p.hours12 ? (d.getHours() % 12 || 12) : d.getHours();
+  const time = h + ':' + ('0' + d.getMinutes()).slice(-2);
+  const day = DAYS[lang][d.getDay()], month = MONTHS[lang][d.getMonth()];
+  const date = p.english ? month + ' ' + d.getDate() : d.getDate() + ' ' + month;
+  const key = [time, day, date, clkHasIcon].join();
+  if (key !== clkSeen) {
+    [[clkTime, time], [clkDay, day], [clkDate, date]].forEach(([l, t]) => { l.setText_(t); l.sizeToFit(); });
+    const a = clkTime.frame(), b = clkDay.frame(), c = clkDate.frame(), side = Math.max(b[2], c[2]);
+    let x = (CLK_W - (a[2] + 6 + side + (clkHasIcon ? 14 : 0))) / 2;
+    clkTime.setFrame_([x, (CAP_H - a[3]) / 2, a[2], a[3]]); x += a[2] + 6;
+    clkDay.setFrame_([x, CAP_H/2 - b[3] + 0.5, b[2], b[3]]);
+    clkDate.setFrame_([x, CAP_H/2 - 0.5, c[2], c[3]]); x += side + 4;
+    clkIcon.setHidden_(!clkHasIcon);
+    clkIcon.setFrame_([x, (CAP_H - 10) / 2, 10, 10]);
+    clkSeen = key;
+  }
+  const lit = Math.floor(d.getSeconds() / 5) + 1;
+  if (lit !== clkLit) {
+    clkSeg.forEach((seg, i) => { if (clkLit < 0 || (i < lit) !== (i < clkLit)) seg.setAlpha_(i < lit ? 1 : 0.28); });
+    clkLit = lit;
+  }
+}
+
+// Renews the lease. The capsule covers the icon beside the real clock (the location
+// arrow, above all), so that icon is shown inside it.
+function renewClock(bars) {
+  if (!clk || !clkSeen || !bars.some(([, nodes]) => nodes.some(n => n.isClock && !n.v.isHidden()))) return false;
+  let image = null;
+  for (const [fg, nodes] of bars) for (const n of nodes) {
+    if (image || !/ImageView/.test(n.cn) || n.v.isHidden() || n.v.alpha() < 0.01) continue;
+    const b = n.v.bounds();
+    if (b[2] > 2 && fg.convertRect_fromView_(b, n.v)[0] < fg.bounds()[2] / 2) image = n.v.image();
+  }
+  if (image) clkIcon.setImage_(image);
+  clkHasIcon = !!image;
+  anim(clk.layer(), 'opacity', 1, 1, LEASE, false, undefined, SHOW, 1);
   return true;
 }
 
@@ -487,29 +572,31 @@ function readNet(nodes) {
   return net;
 }
 
-function flairBar(fg, nodes, p, accent, capsuleOn) {
+function hideItem(view) {
+  const layer = view.layer();
+  flairLayers.push(layer);
+  layer.removeAnimationForKey_(BREATH);
+  anim(layer, 'opacity', 0, 0, LEASE, false, undefined, HIDE, 1);
+}
+
+function flairBar(fg, nodes, p, accent, capsuleOn, clockOn) {
   const clocks = nodes.filter(n => n.isClock).map(n => n.v);
   const middle = fg.bounds()[2] / 2;
 
   for (let i = 0; i < nodes.length; ) {
     const n = nodes[i];
-    let item = n.isClock;
+    let item = n.isClock, hide = item && clockOn;
     if (!item && !n.holdsClock) {
       const b = n.v.bounds();
       item = b[2] > 2 && b[3] > 2 && b[2] < 80;          // an icon
-      if (item && capsuleOn && fg.convertRect_fromView_(b, n.v)[0] > middle) {
-        const layer = n.v.layer();
-        flairLayers.push(layer);
-        layer.removeAnimationForKey_(BREATH);
-        anim(layer, 'opacity', 0, 0, LEASE, false, undefined, HIDE, 1);
-        i = n.end;
-        continue;
-      }
+      if (item && (capsuleOn || clockOn))
+        hide = fg.convertRect_fromView_(b, n.v)[0] > middle ? capsuleOn : clockOn;
     }
+    if (hide) { hideItem(n.v); i = n.end; continue; }
     if (item && p.statusBar) glowItem(n.v, accent, p.motion);
     i = item ? n.end : i + 1;                            // an item covers its children
   }
-  if (!p.statusBar) return;
+  if (!p.statusBar || clockOn) return;
 
   // Underline the lowest visible one, so the line sits below the date if there is one.
   let low = null, lowY = -1;
@@ -523,7 +610,7 @@ function flairBar(fg, nodes, p, accent, capsuleOn) {
 
 function flair() {
   const p = P();
-  if (!enabled || !(p.statusBar || p.capsule)) return;
+  if (!enabled || !(p.statusBar || p.capsule || p.clock)) return;
   const accent = rgb(p.accentHex, '3BA7FF');
   const fgs = views('STUIStatusBarForegroundView'), bars = [];
   for (let i = 0; i < fgs.length; i++) {
@@ -535,9 +622,12 @@ function flair() {
   let capsuleOn = false;
   try { capsuleOn = updateCapsule(net); } catch (e) { if (!logged) log('capsule: ' + e); }
 
+  let clockOn = false;
+  try { clockOn = renewClock(bars); } catch (e) { if (!logged) log('clock: ' + e); }
+
   flairLayers = [];                                      // rebuilt on every pass
   for (const [fg, nodes] of bars) {
-    try { flairBar(fg, nodes, p, accent, capsuleOn); }
+    try { flairBar(fg, nodes, p, accent, capsuleOn, clockOn); }
     catch (e) { if (!logged) log('flair: ' + e); }
   }
   if (!logged) {
@@ -546,7 +636,7 @@ function flair() {
     for (const n of all) seen[n.cn] = (seen[n.cn] || 0) + 1;
     log('status bar: ' + fgs.length + ' bar(s), ' + flairLayers.length + ' item(s), ' +
         all.filter(n => n.isClock).length + ' clock/date label(s); capsule ' + (capsuleOn ? 'on ' + capSeen : 'off') +
-        '; notch ' + JSON.stringify(notch()) + '; classes: ' + JSON.stringify(seen));
+        '; clock ' + (clockOn ? 'on ' + clkSeen : 'off') + '; notch ' + JSON.stringify(notch()) + '; classes: ' + JSON.stringify(seen));
   }
 }
 
@@ -587,6 +677,7 @@ function tick() {
   try { upText.setText_(fmt(lastUp)); dnText.setText_(fmt(lastDn)); } catch (e) {}
   layout();
   paint();
+  try { paintClock(P(), now); } catch (e) { if (!logged) log('clock: ' + e); }
   if (--flairIn <= 0) {
     flairIn = FLAIR_EVERY;
     try { flair(); } catch (e) { log('flair: ' + e); }
