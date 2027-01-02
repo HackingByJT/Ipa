@@ -38,21 +38,21 @@ def main():
     pkg = {
         "id": "com.aura.nethud",
         "name": "AuraHUD",
-        "version": "1.4",
+        "version": "1.5",
         "author": "you",
         "description": "A modern, animated network-speed HUD at the top of the screen: "
                        "a translucent pill with bobbing arrows, a shimmer bar and a glow "
                        "that heats up with real traffic.",
         "section": "Status Bar",
         "prefs": [
-            {"key": "position", "title": "Position", "kind": "select",
+            {"key": "position", "title": "Position", "kind": "choice",
              "options": ["Center", "Left", "Right"], "default": "Center"},
             {"key": "offsetY", "title": "Distance from the top (Center: from the notch)", "kind": "slider",
              "min": 0, "max": 40, "step": 1, "default": 2},
             {"key": "size", "title": "Text size", "kind": "slider",
              "min": 8, "max": 16, "step": 1, "default": 11},
-            {"key": "accent", "title": "Accent colour", "kind": "color", "default": "3BA7FF"},
-            {"key": "motion", "title": "Motion", "kind": "select",
+            {"key": "accent", "title": "Accent colour (RRGGBB)", "kind": "text", "default": "3BA7FF"},
+            {"key": "motion", "title": "Motion", "kind": "choice",
              "options": ["Full", "Subtle", "Off"], "default": "Full"},
             {"key": "glass", "title": "Translucent pill", "kind": "switch", "default": True},
             {"key": "sparkline", "title": "Live sparkline behind the text", "kind": "switch", "default": True},
@@ -74,6 +74,10 @@ def main():
     }
     if icon:
         pkg["iconData"] = icon
+
+    # jinsb drops settings of any other kind without a word (jinsb/Sources.m).
+    for r in pkg["prefs"]:
+        assert r["kind"] in ("switch", "slider", "text", "choice", "note"), r
 
     source = {
         "name": "AuraHUD",
