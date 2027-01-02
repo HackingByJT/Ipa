@@ -92,8 +92,10 @@ let flairLayers = [];        // status-bar layers we animated, for cleanup
 let enabled = true;          // false while the tweak is switched off
 const HEAT_STEPS = 8; let heatStep = -1;   // colours change only between steps
 let sparkBez = null;         // owns the CGPath the sparkline layer was given
-const FLAIR_EVERY = 5; let flairIn = 0;    // seconds between status-bar passes
-let logged = false;          // one-time class-tree discovery log
+const FLAIR_EVERY = 3; let flairIn = 0;    // seconds between status-bar passes
+let front = null, hurry = 0;               // after a change of app iOS rebuilds the bar: a few passes at once
+let logged = false;          // false while this kind of screen has not been described in the log
+const described = new Set(); // 'home', 'app'
 
 function screen() { const b = cls('UIScreen').mainScreen().bounds(); return { w: b[2], h: b[3] }; }
 // Notch size by screen size in points; null on other screens. 12-series notches are wider.
@@ -102,8 +104,23 @@ function notch() {
   const s = screen(), n = NOTCHES[Math.round(s.w) + 'x' + Math.round(s.h)];
   return n ? { w: n[0], h: n[1] } : null;
 }
-// In Center the notch would hide the pill, so it goes below it.
-const pillY = p => p.offsetY + (p.position === 'Center' && notch() ? notch().h : 0);
+// In Center the notch would hide the pill, so there it is a thin line in the free strip
+// between the notch and the apps, whose content starts 47 pt from the top.
+const slim = p => p.position === 'Center' && !!notch();
+const SLIM_H = 12;
+const pillY = p => slim(p) ? notch().h - 1 + p.offsetY : p.offsetY;
+
+// The app in front: its bundle id, '' on the home and lock screen, null if iOS does not say.
+let frontFailed = false;
+function frontApp() {
+  try {
+    const a = cls('UIApplication').sharedApplication()._accessibilityFrontMostApplication();
+    return a ? '' + a.bundleIdentifier() : '';
+  } catch (e) {
+    if (!frontFailed) { frontFailed = true; log('front app unknown, no paint drips: ' + e); }
+    return null;
+  }
+}
 function someScene() {
   try {
     const ws = cls('UIWindow').allWindowsIncludingInternalWindows_onlyVisibleWindows_(true, true);
@@ -126,7 +143,7 @@ function label(text, size, c, bold) {
 function build() {
   const p = P(), sc = screen();
   const accent = rgb(p.accentHex, '3BA7FF');
-  const H = Math.max(22, p.size + 12);
+  const thin = slim(p), H = thin ? SLIM_H : Math.max(22, p.size + 12), size = thin ? Math.min(p.size, 9) : p.size;
 
   win = cls('UIWindow').alloc().initWithFrame_([0, 0, sc.w, 260]);
   const scene = someScene(); if (scene) win.setWindowScene_(scene);
@@ -174,19 +191,20 @@ function build() {
   pill.layer().setBorderColor_(cg(WHITE, 0.12));
   pill.layer().setShadowColor_(cg(accent, 1));
   pill.layer().setShadowOffset_([0,0]);
-  pill.layer().setShadowRadius_(7);
+  pill.layer().setShadowRadius_(thin ? 3 : 7);
   pill.layer().setShadowOpacity_(0.0);
 
   row = cls('UIView').alloc().initWithFrame_([0,0,160,H]);
   row.setUserInteractionEnabled_(false);
-  upArrow = label('\u2191', p.size, accent, true);
-  upText  = label('0 KB/s', p.size, WHITE, false);
-  dnArrow = label('\u2193', p.size, accent, true);
-  dnText  = label('0 KB/s', p.size, WHITE, false);
+  upArrow = label('\u2191', size, accent, true);
+  upText  = label('0 KB/s', size, WHITE, false);
+  dnArrow = label('\u2193', size, accent, true);
+  dnText  = label('0 KB/s', size, WHITE, false);
   [upArrow, upText, dnArrow, dnText].forEach(l => row.addSubview_(l));
   pill.addSubview_(row);
 
   bar = cls('UIView').alloc().initWithFrame_([0, H-3, 160, 2]);
+  bar.setHidden_(thin);                          // no room under the text
   bar.setBackgroundColor_(color(accent, 0.9));
   bar.layer().setCornerRadius_(1);
   bar.setUserInteractionEnabled_(false);
@@ -214,7 +232,7 @@ const PAINT = [[25,205,215],[25,90,200],[130,40,180],[220,30,110],[245,60,40],[2
 //             width, length (share of the longest), seconds per cycle
 const DRIPS = [[2,.50,3.4],[4,.70,4.6],[3,.35,2.9],[5,.80,5.2],[2,.78,3.8],[3,.40,3.1],[4,.60,4.3],[2,.25,2.6],
                [3,.38,3.3],[5,.60,4.9],[3,.68,3.7],[4,.72,4.5],[5,1.0,5.6],[3,.45,3.0],[4,.70,4.1],[2,.30,2.8]];
-let dripHolder = null, dripY = 0;
+let dripHolder = null, dripClip = null, dripY = 0, dripsOn = false;
 
 function paintAt(t) {
   const x = Math.min(0.999, Math.max(0, t)) * (PAINT.length - 1), i = Math.floor(x);
@@ -230,7 +248,7 @@ function box(parent, frame, c, radius) {
 }
 
 function buildDrips(p) {
-  dripHolder = null;
+  dripHolder = dripClip = null; dripsOn = false;
   const n = notch();
   if (!p.drips || !n) return;
   const x0 = (screen().w - n.w) / 2, top = n.h + p.dripTop, L = p.dripLen;
@@ -246,6 +264,8 @@ function buildDrips(p) {
   // drips slide inside a clip that starts at the edge, so their tops never show
   const clip = box(win, [x0, top, n.w, L + 8], null, 0);
   clip.setClipsToBounds_(true);
+  clip.setAlpha_(0);                                     // until showDrips() knows that no app is in front
+  dripClip = clip;
   dripY = dripRest(p, 0);
   dripHolder = box(clip, [0, dripY, n.w, L], null, 0);
   const inset = 10, gap = (n.w - 2*inset) / (DRIPS.length - 1);
@@ -273,6 +293,14 @@ function flowDrips(p, h) {
   dripY = y;
   dripHolder.setFrame_([0, y, notch().w, p.dripLen]);
   if (p.motion !== 'Off') anim(dripHolder.layer(), 'transform.translation.y', from, 0, 0.9, false, undefined, 'aura_flow', 1);
+}
+
+// Only on the home and lock screen: in an app they would cover its title.
+function showDrips(on) {
+  if (!dripClip || on === dripsOn) return;
+  dripsOn = on;
+  dripClip.setAlpha_(on ? 1 : 0);
+  anim(dripClip.layer(), 'opacity', on ? 0 : 1, on ? 1 : 0, 0.3, false, undefined, 'aura_fade', 1);
 }
 
 // -------------------------------------------------------------------- battery capsule
@@ -409,6 +437,12 @@ function paintClock(p, now) {
   }
 }
 
+// A video in full screen hides the status bar: the capsules go with it.
+function isShown(bar) {
+  for (let v = bar, i = 0; v && i < 12; v = v.superview(), i++) if (v.isHidden() || v.alpha() < 0.05) return false;
+  return true;
+}
+
 // Renews the lease. The capsule covers the icon beside the real clock (the location
 // arrow, above all), so that icon is shown inside it.
 function renewClock(bars) {
@@ -442,7 +476,7 @@ function sparkPath(w, h) {
 function layout() {
   if (!pill) return;
   const p = P(), sc = screen();
-  const H = pill.bounds()[3], pad = 9, gap = 4, colGap = 12;
+  const H = pill.bounds()[3], thin = slim(p), pad = thin ? 7 : 9, gap = thin ? 3 : 4, colGap = thin ? 9 : 12;
 
   const W = [upArrow, upText, dnArrow, dnText].map(l => { l.sizeToFit(); return l.frame()[2]; });
   const Hs = [upArrow, upText, dnArrow, dnText].map(l => l.frame()[3]);
@@ -615,12 +649,14 @@ function flair() {
   const fgs = views('STUIStatusBarForegroundView'), bars = [];
   for (let i = 0; i < fgs.length; i++) {
     const nodes = [];
-    try { collect(fgs[i], 0, nodes); bars.push([fgs[i], nodes]); }
+    try { if (!isShown(fgs[i])) continue; collect(fgs[i], 0, nodes); bars.push([fgs[i], nodes]); }
     catch (e) { if (!logged) log('status bar: ' + e); }
   }
+  if (!bars.length)
+    for (const c of [cap, clk]) if (c) c.layer().removeAnimationForKey_(SHOW);
   const all = [].concat(...bars.map(b => b[1])), net = readNet(all);
   let capsuleOn = false;
-  try { capsuleOn = updateCapsule(net); } catch (e) { if (!logged) log('capsule: ' + e); }
+  try { capsuleOn = bars.length > 0 && updateCapsule(net); } catch (e) { if (!logged) log('capsule: ' + e); }
 
   let clockOn = false;
   try { clockOn = renewClock(bars); } catch (e) { if (!logged) log('clock: ' + e); }
@@ -630,11 +666,11 @@ function flair() {
     try { flairBar(fg, nodes, p, accent, capsuleOn, clockOn); }
     catch (e) { if (!logged) log('flair: ' + e); }
   }
-  if (!logged) {
+  if (!logged && hurry < 1) {                            // once the bar has settled
     logged = true;
     const seen = {};
     for (const n of all) seen[n.cn] = (seen[n.cn] || 0) + 1;
-    log('status bar: ' + fgs.length + ' bar(s), ' + flairLayers.length + ' item(s), ' +
+    log('status bar (' + (front ? 'app' : 'home') + '): ' + bars.length + ' of ' + fgs.length + ' bar(s), ' + flairLayers.length + ' item(s), ' +
         all.filter(n => n.isClock).length + ' clock/date label(s); capsule ' + (capsuleOn ? 'on ' + capSeen : 'off') +
         '; clock ' + (clockOn ? 'on ' + clkSeen : 'off') + '; notch ' + JSON.stringify(notch()) + '; classes: ' + JSON.stringify(seen));
   }
@@ -678,8 +714,15 @@ function tick() {
   layout();
   paint();
   try { paintClock(P(), now); } catch (e) { if (!logged) log('clock: ' + e); }
-  if (--flairIn <= 0) {
-    flairIn = FLAIR_EVERY;
+  const app = frontApp();
+  if (app !== front) {
+    front = app; hurry = 4;
+    const kind = app ? 'app' : 'home';
+    if (!described.has(kind)) { described.add(kind); logged = false; }
+  }
+  showDrips(app === '');
+  if (--flairIn <= 0 || hurry > 0) {
+    flairIn = FLAIR_EVERY; hurry--;
     try { flair(); } catch (e) { log('flair: ' + e); }
   }
 }
@@ -691,7 +734,7 @@ onPrefs(() => {
   try { clearFlair(); } catch (e) {}
   try { if (win) win.setHidden_(true); } catch (e) {}
   win=pill=blur=spark=sparkLayer=row=upArrow=upText=dnArrow=dnText=bar=null;
-  primed=false; logged=false; flairIn=0;
+  primed=false; logged=false; flairIn=0; described.clear(); front=null;
   build();
 });
 onSwitch(state => {

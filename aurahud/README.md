@@ -46,7 +46,10 @@ battery capsule, it gives way to the real clock if the script stops.
 ## Paint drips
 
 Coloured paint that hangs from the notch and gets longer with traffic. Only on
-iPhones with a notch. It is drawn over apps as well; touches go through it.
+iPhones with a notch, and only on the home and lock screen: in an app it would cover
+the title. In **Center** the speed is a thin line in the free strip between the notch
+and the app, for the same reason. Both capsules go away with the status bar, for
+example while a video plays in full screen.
 
 ## Icon spiral between pages
 

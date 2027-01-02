@@ -38,7 +38,7 @@ def main():
     pkg = {
         "id": "com.aura.nethud",
         "name": "AuraHUD",
-        "version": "1.6",
+        "version": "1.7",
         "author": "you",
         "description": "A modern, animated network-speed HUD at the top of the screen: "
                        "a translucent pill with bobbing arrows, a shimmer bar and a glow "
@@ -49,7 +49,7 @@ def main():
              "options": ["Center", "Left", "Right"], "default": "Center"},
             {"key": "offsetY", "title": "Distance from the top (Center: from the notch)", "kind": "slider",
              "min": 0, "max": 40, "step": 1, "default": 2},
-            {"key": "size", "title": "Text size", "kind": "slider",
+            {"key": "size", "title": "Text size (at most 9 in Center, below a notch)", "kind": "slider",
              "min": 8, "max": 16, "step": 1, "default": 11},
             {"key": "accent", "title": "Accent colour (RRGGBB)", "kind": "text", "default": "3BA7FF"},
             {"key": "motion", "title": "Motion", "kind": "choice",
@@ -66,7 +66,7 @@ def main():
              "options": ["Español", "English"], "default": "Español"},
             {"key": "capsule", "title": "Battery capsule (replaces the icons on the right)",
              "kind": "switch", "default": True},
-            {"key": "drips", "title": "Paint drips under the notch", "kind": "switch", "default": True},
+            {"key": "drips", "title": "Paint drips under the notch (home and lock screen)", "kind": "switch", "default": True},
             {"key": "dripLength", "title": "Paint length", "kind": "slider",
              "min": 40, "max": 180, "step": 5, "default": 100},
             {"key": "dripTop", "title": "Move the paint up or down", "kind": "slider",
