@@ -19,10 +19,10 @@ Wi-Fi + cellular up/down speed.
 
 With **Animate the real status bar** on, AuraHUD also:
 
-- gives the battery / Wi-Fi / signal icons a gentle, **synchronised breathing glow**
-  (non-destructive layer animation — nothing of iOS is changed), and
-- draws an **animated accent underline** with a sweeping shimmer under the clock
-  on the left.
+- gives the battery / Wi-Fi / signal icons, the clock and the date a **pulsing
+  glow** in the accent colour (removed when the tweak is switched off), and
+- draws a pulsing **accent underline** below the clock (or below the date, if
+  there is one).
 
 It reattaches these if iOS rebuilds the bar. The first run logs the status-bar
 item class names to the **Log** tab (`com.aura.nethud`) so battery/Wi-Fi can be
@@ -43,6 +43,15 @@ python3 aurahud/build.py
 ```
 
 ## Install / test
+
+In jinsb: **Sources** tab → **+** → paste this exact address (the repository
+page, `github.com/HackingByJT/Ipa`, does not work: it is a web page, not a source):
+
+```
+https://raw.githubusercontent.com/HackingByJT/Ipa/project/aurahud/source.json
+```
+
+### Testing local changes
 
 jinsb reads sources over the network (local network is allowed), so the quickest
 loop is to serve this folder from your computer on the same Wi-Fi:

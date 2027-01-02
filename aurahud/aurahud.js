@@ -3,9 +3,9 @@
 // Runs inside SpringBoard as a jinsb script tweak. Three parts:
 //   1) a floating "pill" with the live up/down speed, now with a LIVE SPARKLINE
 //      of recent throughput behind the text;
-//   2) gentle, synchronised "breathing"/glow on the real status-bar items
-//      (battery, Wi-Fi, signal, clock) — non-destructive layer animations;
-//   3) a thin animated accent underline under the clock on the left.
+//   2) a pulsing accent glow on the real status-bar items (battery, Wi-Fi,
+//      signal, clock, date), removed again when the tweak is switched off;
+//   3) a thin animated accent underline under the clock/date on the left.
 //
 // Engine notes (resident.js): ObjC selectors become JS names with ':' -> '_',
 // e.g. [v setFrame:r] -> v.setFrame_(r). A CGRect is a flat array [x,y,w,h];
@@ -50,14 +50,14 @@ function fmt(bps) {
   return s + ' ' + u[i] + '/s';
 }
 
-function anim(layer, key, from, to, dur, rev, begin) {
+function anim(layer, key, from, to, dur, rev, begin, name) {
   try {
     const a = cls('CABasicAnimation').animationWithKeyPath_(key);
     a.setFromValue_(num(from)); a.setToValue_(num(to));
     a.setDuration_(dur); a.setAutoreverses_(!!rev); a.setRepeatCount_(1e9);
     if (begin !== undefined) a.setBeginTime_(begin);
     a.setTimingFunction_(cls('CAMediaTimingFunction').functionWithName_('easeInEaseOut'));
-    layer.addAnimation_forKey_(a, key);
+    layer.addAnimation_forKey_(a, name || key);
   } catch (e) { log('anim ' + key + ': ' + e); }
 }
 
@@ -68,6 +68,7 @@ let lastGot=0, lastSent=0, lastT=0, primed=false;
 let lastUp=0, lastDn=0, heat=0, idleFade=1;
 const HIST = 48; const hist = new Array(HIST).fill(0); let peak = 1;
 let flairLayers = [];        // status-bar layers we animated, for cleanup
+let enabled = true;          // false while the tweak is switched off
 let logged = false;          // one-time class-tree discovery log
 
 function screen() { const b = cls('UIScreen').mainScreen().bounds(); return { w: b[2], h: b[3] }; }
@@ -232,79 +233,112 @@ function paint() {
 }
 
 // -------------------------------------------------------------------- status-bar flair
-// Non-destructive: we only add keyed layer animations (and one tagged underline),
-// and we reattach them if iOS rebuilds the bar. Nothing of iOS is changed.
-function isStringView(v) { try { return ('' + v.class().description()).indexOf('StringView') >= 0; } catch (e) { return false; } }
+// We only add a layer shadow, keyed layer animations and one tagged underline.
+// flair() runs every second, so each step must be a no-op when already applied:
+// re-adding an animation restarts it and it never gets past its first frames.
+const GLOW = 'aura_glow', BREATH = 'aura_breath';
+const classOf = v => '' + v.class().description();
 
-function breatheItem(layer) {
-  try { if (layer.animationForKey_('aura_breath')) return; } catch (e) {}
-  anim(layer, 'opacity', 0.84, 1.0, 1.9, true, 0);     // begin 0 => all in sync
+// The visible text of a status-bar label, or null for any other kind of view.
+function textOf(v) {
+  if (!/StringView|^UILabel$/.test(classOf(v))) return null;
+  return '' + (v.text() || '');
+}
+// "20:04", "8.04 PM", "Fri 01/01/2027"
+const isTimeOrDate = t => t !== null && /\d{1,2}[:.]\d{2}|\d{1,2}[\/-]\d{1,2}/.test(t);
+
+function glowItem(view, accent, motion) {
+  const layer = view.layer();
   flairLayers.push(layer);
+  layer.setShadowColor_(cg(accent, 1));
+  layer.setShadowOffset_([0, 0]);
+  layer.setShadowRadius_(5);
+  layer.setShadowOpacity_(1);
+  if (motion === 'Off') return;
+  const full = motion === 'Full';
+  if (!layer.animationForKey_(GLOW))
+    anim(layer, 'shadowOpacity', full ? 0.25 : 0.6, 1.0, 1.4, true, undefined, GLOW);
+  // Items iOS has dimmed or faded out keep their own opacity.
+  if (view.alpha() < 0.99) layer.removeAnimationForKey_(BREATH);
+  else if (!layer.animationForKey_(BREATH))
+    anim(layer, 'opacity', full ? 0.55 : 0.8, 1.0, 1.4, true, undefined, BREATH);
 }
 
+// Calls fn on every descendant; fn returns true to skip that view's children.
 function walk(view, depth, fn) {
   if (depth > 6) return;
   let subs; try { subs = view.subviews(); } catch (e) { return; }
   const n = subs ? subs.length : 0;
-  for (let i = 0; i < n; i++) { const c = subs[i]; fn(c, depth); walk(c, depth+1, fn); }
+  for (let i = 0; i < n; i++) { const c = subs[i]; if (!fn(c)) walk(c, depth+1, fn); }
 }
 
-function clockUnderline(fg, clock, accent) {
-  try {
-    let ul = fg.viewWithTag_(UL_TAG);
-    const fr = fg.convertRect_fromView_(clock.bounds(), clock);   // clock frame in fg coords
-    const w = Math.max(10, fr[2]), h = 2;
-    const x = fr[0], y = fr[1] + fr[3] - 1;
-    if (!ul) {
-      ul = cls('UIView').alloc().initWithFrame_([x, y, w, h]);
-      ul.setTag_(UL_TAG);
-      ul.setUserInteractionEnabled_(false);
-      ul.layer().setCornerRadius_(1);
-      ul.layer().setMasksToBounds_(true);
-      const g = cls('CAGradientLayer').alloc().init();
-      g.setFrame_([0,0,w,h]);
-      g.setStartPoint_([0,0.5]); g.setEndPoint_([1,0.5]);
-      g.setColors_([cg(accent,0.0), cg(accent,0.95), cg(accent,0.0)]);
-      ul.layer().addSublayer_(g);
-      fg.addSubview_(ul);
-      // a bright band sweeps left<->right, plus a soft opacity pulse: a living shimmer
-      anim(g, 'position.x', w/2 - w*0.28, w/2 + w*0.28, 1.7, true, 0);
-      anim(ul.layer(), 'opacity', 0.45, 1.0, 1.4, true, 0);
-      ul.__g = g;
-    }
-    ul.setFrame_([x, y, w, h]);
-    if (ul.__g) ul.__g.setFrame_([0,0,w,h]);
-  } catch (e) { log('underline: ' + e); }
+function clockUnderline(fg, clock, accent, motion) {
+  const fr = fg.convertRect_fromView_(clock.bounds(), clock);   // clock frame in fg coords
+  const frame = [fr[0], fr[1] + fr[3] + 1, Math.max(10, fr[2]), 2];
+  let ul = fg.viewWithTag_(UL_TAG);
+  if (ul) { ul.setFrame_(frame); return; }
+  ul = cls('UIView').alloc().initWithFrame_(frame);
+  ul.setTag_(UL_TAG);
+  ul.setUserInteractionEnabled_(false);
+  ul.setBackgroundColor_(color(accent, 1));
+  ul.layer().setCornerRadius_(1);
+  fg.addSubview_(ul);
+  if (motion !== 'Off') anim(ul.layer(), 'opacity', 0.4, 1.0, 1.4, true);
+}
+
+function flairBar(fg, accent, motion, seen) {
+  const clocks = [];
+  walk(fg, 0, v => { if (isTimeOrDate(textOf(v))) clocks.push(v); });
+
+  walk(fg, 0, v => {
+    const cn = classOf(v);
+    seen[cn] = (seen[cn] || 0) + 1;
+    if (v.tag() === UL_TAG) return true;                 // our own underline
+    const isClock = isTimeOrDate(textOf(v));
+    const b = v.bounds();
+    const isIcon = b[2] > 2 && b[3] > 2 && b[2] < 80 &&
+                   !clocks.some(c => c.isDescendantOfView_(v));
+    if (!isClock && !isIcon) return false;               // a container: look inside
+    glowItem(v, accent, motion);
+    return true;
+  });
+
+  // Underline the lowest visible one, so the line sits below the date if there is one.
+  let low = null, lowY = -1;
+  for (const c of clocks) {
+    if (c.isHidden()) continue;
+    const fr = fg.convertRect_fromView_(c.bounds(), c);
+    if (fr[1] + fr[3] > lowY) { low = c; lowY = fr[1] + fr[3]; }
+  }
+  if (low) clockUnderline(fg, low, accent, motion);
+  return clocks.length;
 }
 
 function flair() {
   const p = P();
-  if (!p.statusBar) { return; }
+  if (!enabled || !p.statusBar) return;
   const accent = rgb(p.accentHex, '3BA7FF');
-  let fgs; try { fgs = views('STUIStatusBarForegroundView'); } catch (e) { return; }
-  if (!fgs || !fgs.length) return;
-
-  const seen = {};
+  const fgs = views('STUIStatusBarForegroundView');
+  const seen = {}; let clocks = 0;
+  flairLayers = [];                                      // rebuilt on every pass
   for (let i = 0; i < fgs.length; i++) {
-    const fg = fgs[i];
-    let clock = null;
-    walk(fg, 0, (v, d) => {
-      try {
-        const cn = '' + v.class().description();
-        if (!logged) seen[cn] = (seen[cn]||0) + 1;
-        if (v.tag && v.tag() === UL_TAG) return;            // our own underline
-        if (cn.indexOf('StringView') >= 0) { if (!clock) clock = v; return; }
-        const b = v.bounds();
-        if (b[2] > 2 && b[3] > 2 && b[2] < 80) breatheItem(v.layer());  // icon-sized items
-      } catch (e) {}
-    });
-    if (clock) clockUnderline(fg, clock, accent);
+    try { clocks += flairBar(fgs[i], accent, p.motion, seen); }
+    catch (e) { if (!logged) log('flair: ' + e); }
   }
-  if (!logged) { logged = true; log('status-bar classes: ' + JSON.stringify(seen)); }
+  if (!logged) {
+    logged = true;
+    log('status bar: ' + fgs.length + ' bar(s), ' + flairLayers.length + ' item(s), ' +
+        clocks + ' clock/date label(s); classes: ' + JSON.stringify(seen));
+  }
 }
 
 function clearFlair() {
-  for (const l of flairLayers) { try { l.removeAnimationForKey_('aura_breath'); } catch (e) {} }
+  for (const l of flairLayers) {
+    try {
+      l.removeAnimationForKey_(GLOW); l.removeAnimationForKey_(BREATH);
+      l.setShadowOpacity_(0);
+    } catch (e) {}
+  }
   flairLayers = [];
   try {
     const fgs = views('STUIStatusBarForegroundView');
@@ -349,6 +383,7 @@ onPrefs(() => {
   build();
 });
 onSwitch(state => {
+  enabled = !!state;
   try { if (win) win.setHidden_(!state); } catch (e) {}
   if (!state) { try { clearFlair(); } catch (e) {} }
 });

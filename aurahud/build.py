@@ -38,7 +38,7 @@ def main():
     pkg = {
         "id": "com.aura.nethud",
         "name": "AuraHUD",
-        "version": "1.1",
+        "version": "1.2",
         "author": "you",
         "description": "A modern, animated network-speed HUD at the top of the screen: "
                        "a translucent pill with bobbing arrows, a shimmer bar and a glow "
@@ -60,8 +60,8 @@ def main():
              "kind": "switch", "default": True},
             {"key": "hideIdle", "title": "Fade the pill when there is no traffic", "kind": "switch", "default": False},
             {"kind": "note", "title": "Up = upload, down = download, across Wi-Fi and cellular. "
-                                      "The status-bar items get a gentle synchronised glow and the clock "
-                                      "an animated underline; nothing of iOS is changed. Changes apply at once."},
+                                      "The status-bar items get a pulsing glow and the clock "
+                                      "an animated underline. Changes apply at once."},
         ],
         "script": script,
     }
