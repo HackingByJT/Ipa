@@ -38,7 +38,7 @@ def main():
     pkg = {
         "id": "com.aura.nethud",
         "name": "AuraHUD",
-        "version": "1.2",
+        "version": "1.3",
         "author": "you",
         "description": "A modern, animated network-speed HUD at the top of the screen: "
                        "a translucent pill with bobbing arrows, a shimmer bar and a glow "
